@@ -1,32 +1,161 @@
 
+import os
+
 from langchain_community.document_loaders import DirectoryLoader, PyPDFLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
+from langchain_chroma import Chroma
+from langchain_huggingface import HuggingFaceEmbeddings
+from langchain_ollama import ChatOllama
+from langchain_core.prompts import ChatPromptTemplate
 
 DATA_PATH = "data/"
+CHROMA_PATH = "chroma_local/"
 
-# Load PDF files and convert them into LangChain Document objects
+# Free local embedding model
+embedding_function = HuggingFaceEmbeddings(
+    model_name="sentence-transformers/all-MiniLM-L6-v2"
+)
+
+# Free local LLM
+model = ChatOllama(
+    model="llama3.2:3b",
+    temperature=0
+)
+
+
+# 1. Load PDF documents
 def load_documents(data_path):
     loader = DirectoryLoader(
         data_path,
         glob="*.pdf",
         loader_cls=PyPDFLoader
     )
-    documents = loader.load()
-    return documents
+    return loader.load()
 
-# Load the documents
-documents = load_documents(DATA_PATH)
 
-# Split the documents into smaller chunks
-text_splitter = RecursiveCharacterTextSplitter(
-    chunk_size=1000,
-    chunk_overlap=0,
-    length_function=len,
-    add_start_index=True
-)
+# 2. Split documents into chunks
+def split_documents(documents):
+    text_splitter = RecursiveCharacterTextSplitter(
+        chunk_size=1000,
+        chunk_overlap=200,
+        length_function=len,
+        add_start_index=True
+    )
 
-chunks = text_splitter.split_documents(documents)
+    return text_splitter.split_documents(documents)
 
-print(f"Loaded {len(documents)} documents")
-print(f"Created {len(chunks)} chunks")
 
+# 3. Create vector database
+def create_database(chunks):
+    db = Chroma.from_documents(
+        chunks,
+        embedding_function,
+        persist_directory=CHROMA_PATH
+    )
+
+    print(f"Saved {len(chunks)} chunks.")
+    return db
+
+
+# 4. Prompt template
+PROMPT_TEMPLATE = """
+Answer the question using only the context below.
+
+Context:
+{context}
+
+Question:
+{question}
+
+If the answer is not present in the context,
+say that you could not find the answer in the PDFs.
+
+Give a clear and accurate explanation.
+"""
+
+
+# 5. Retrieve documents and generate answers
+def query_rag(query_text, db):
+
+    results = db.similarity_search(query_text, k=3)
+
+    if not results:
+        return "Unable to find relevant information."
+
+    context_text = "\n\n---\n\n".join(
+        [doc.page_content for doc in results]
+    )
+
+    prompt_template = ChatPromptTemplate.from_template(
+        PROMPT_TEMPLATE
+    )
+
+    prompt = prompt_template.format(
+        context=context_text,
+        question=query_text
+    )
+
+    response = model.invoke(prompt)
+
+    # Display retrieved sources
+    print("\nSources:")
+
+    for doc in results:
+        source = doc.metadata.get("source", "Unknown")
+        page = doc.metadata.get("page", 0) + 1
+
+        print(f"{source} | Page {page}")
+
+    return response.content
+
+
+# 6. Main function
+def main():
+
+    db = Chroma(
+        persist_directory=CHROMA_PATH,
+        embedding_function=embedding_function
+    )
+
+    # Create database if it is empty
+    if not db.get(limit=1)["ids"]:
+
+        documents = load_documents(DATA_PATH)
+
+        if not documents:
+            print("No PDFs found.")
+            return
+
+        chunks = split_documents(documents)
+
+        if not chunks:
+            print("No extractable text found.")
+            return
+
+        db.add_documents(chunks)
+
+        print(f"Saved {len(chunks)} chunks.")
+
+    else:
+        print("Existing database loaded.")
+
+    print("\nPDF Chat Assistant is ready!")
+    print("Type 'exit' to quit.\n")
+
+    while True:
+
+        query_text = input("You: ").strip()
+
+        if query_text.lower() in ["exit", "quit"]:
+            break
+
+        if not query_text:
+            continue
+
+        response = query_rag(query_text, db)
+
+        print(f"\nAI: {response}\n")
+
+
+if __name__ == "__main__":
+    main()
