@@ -231,9 +231,6 @@ uv run main.py
 
 ---
 
-## License
-
-Add a license of your choice (MIT is a common default for portfolio projects).
 
 ---
 
