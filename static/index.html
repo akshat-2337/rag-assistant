@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RAG Assistant</title>
+<style>
+  :root {
+    --bg: #fafafa; --fg: #1a1a1a; --muted: #6b6b6b; --line: #e3e3e3;
+    --card: #ffffff; --accent: #1a1a1a; --accent-fg: #ffffff; --user: #f0f0f0;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #141414; --fg: #ececec; --muted: #9a9a9a; --line: #2a2a2a;
+      --card: #1c1c1c; --accent: #ececec; --accent-fg: #141414; --user: #262626;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--bg); color: var(--fg);
+    font: 15px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif;
+    display: flex; justify-content: center;
+  }
+  .app { width: 100%; max-width: 760px; height: 100%; display: flex; flex-direction: column; padding: 0 16px; }
+
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 0 12px; border-bottom: 1px solid var(--line); }
+  h1 { font-size: 16px; font-weight: 600; margin: 0; }
+  .files { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+  .chip { border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; background: var(--card); color: var(--fg); }
+  .remove { margin-left: 6px; color: var(--muted); cursor: pointer; }
+  .remove:hover { color: var(--fg); }
+
+  #messages { flex: 1; overflow-y: auto; padding: 20px 0; display: flex; flex-direction: column; gap: 14px; }
+  .msg { max-width: 85%; white-space: pre-wrap; word-wrap: break-word; }
+  .msg.user { align-self: flex-end; background: var(--user); padding: 8px 14px; border-radius: 14px; }
+  .msg.bot { align-self: flex-start; }
+  .msg.bot.pending { color: var(--muted); }
+  .sources { margin-top: 6px; font-size: 12px; color: var(--muted); }
+  .empty { margin: auto; color: var(--muted); text-align: center; }
+
+  form { display: flex; gap: 8px; padding: 12px 0 18px; border-top: 1px solid var(--line); }
+  input[type=text] {
+    flex: 1; padding: 10px 12px; font: inherit; color: var(--fg);
+    background: var(--card); border: 1px solid var(--line); border-radius: 10px; outline: none;
+  }
+  input[type=text]:focus { border-color: var(--muted); }
+  button, .upload {
+    font: inherit; font-size: 14px; padding: 8px 14px; border-radius: 10px; cursor: pointer;
+    border: 1px solid var(--accent); background: var(--accent); color: var(--accent-fg);
+  }
+  .upload { background: transparent; color: var(--fg); border-color: var(--line); }
+  button:disabled, .upload.busy { opacity: .5; cursor: default; }
+  #status { font-size: 13px; color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>RAG Assistant</h1>
+    <div style="display:flex;align-items:center;gap:10px">
+      <span id="status"></span>
+      <label class="upload" id="uploadBtn">Upload PDF
+        <input type="file" id="fileInput" accept="application/pdf,.pdf" multiple hidden>
+      </label>
+    </div>
+  </header>
+  <div class="files" id="files"></div>
+
+  <div id="messages"><div class="empty" id="empty">Upload a PDF and ask a question about it.</div></div>
+
+  <form id="chatForm">
+    <input type="text" id="question" placeholder="Ask about your documents…" autocomplete="off" autofocus>
+    <button type="submit" id="send">Send</button>
+  </form>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const messages = $("messages");
+
+function renderFiles(files) {
+  const box = $("files");
+  box.replaceChildren();
+  if (!files.length) { box.textContent = "No documents yet."; return; }
+  for (const f of files) {
+    const chip = document.createElement("span");
+    chip.className = "chip";
+    chip.textContent = f;
+    const x = document.createElement("span");
+    x.className = "remove";
+    x.textContent = "×";
+    x.title = "Remove";
+    x.onclick = async () => {
+      if (!confirm(`Remove ${f}?`)) return;
+      const res = await fetch("/api/files/" + encodeURIComponent(f), { method: "DELETE" });
+      if (res.ok) renderFiles((await res.json()).files);
+      else $("status").textContent = await errorText(res);
+    };
+    chip.appendChild(x);
+    box.appendChild(chip);
+  }
+}
+
+function addMessage(role, text) {
+  $("empty")?.remove();
+  const el = document.createElement("div");
+  el.className = "msg " + role;
+  el.textContent = text;
+  messages.appendChild(el);
+  messages.scrollTop = messages.scrollHeight;
+  return el;
+}
+
+async function errorText(res) {
+  try { return (await res.json()).detail || res.statusText; } catch { return res.statusText; }
+}
+
+fetch("/api/files").then(r => r.json()).then(d => renderFiles(d.files));
+
+$("fileInput").addEventListener("change", async (e) => {
+  const files = [...e.target.files];
+  e.target.value = "";
+  if (!files.length) return;
+  $("uploadBtn").classList.add("busy");
+  for (const file of files) {
+    $("status").textContent = `Indexing ${file.name}…`;
+    const body = new FormData();
+    body.append("file", file);
+    const res = await fetch("/api/upload", { method: "POST", body });
+    if (res.ok) {
+      const d = await res.json();
+      renderFiles(d.files);
+      $("status").textContent = `Added ${d.file} (${d.chunks} chunks)`;
+    } else {
+      $("status").textContent = `${file.name}: ${await errorText(res)}`;
+    }
+  }
+  $("uploadBtn").classList.remove("busy");
+});
+
+$("chatForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const q = $("question").value.trim();
+  if (!q) return;
+  $("question").value = "";
+  $("send").disabled = true;
+  addMessage("user", q);
+  const bot = addMessage("bot pending", "Thinking…");
+  try {
+    const res = await fetch("/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question: q }),
+    });
+    if (!res.ok) throw new Error(await errorText(res));
+    const d = await res.json();
+    bot.classList.remove("pending");
+    bot.textContent = d.answer;
+    if (d.sources?.length) {
+      const s = document.createElement("div");
+      s.className = "sources";
+      s.textContent = "Sources: " + d.sources.map(x => `${x.file} p.${x.page}`).join(" · ");
+      bot.appendChild(s);
+    }
+  } catch (err) {
+    bot.textContent = "Error: " + err.message;
+  }
+  $("send").disabled = false;
+  $("question").focus();
+  messages.scrollTop = messages.scrollHeight;
+});
+</script>
+</body>
+</html>

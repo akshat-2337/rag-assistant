@@ -37,6 +37,8 @@ No API keys. No cloud calls. Embeddings, vector store, and the LLM all run on yo
 ```
 rag-assistant/
 ├── main.py            # Entire pipeline: ingest, index, retrieve, generate, CLI
+├── app.py             # Web server: upload, delete, chat API
+├── static/index.html  # Browser UI
 ├── data/              # Put your PDF files here
 ├── chroma_local/      # Persisted ChromaDB vector store (auto-generated)
 ├── pyproject.toml     # Project metadata and dependencies
@@ -162,6 +164,17 @@ Type 'exit' to quit.
 
 Later runs print `Existing database loaded.` and start immediately.
 
+### 6. Web interface (optional)
+
+A minimal browser UI to upload PDFs and chat:
+
+```bash
+pip install fastapi uvicorn python-multipart
+python -m uvicorn app:app --port 8000
+```
+
+Open http://localhost:8000. Uploaded PDFs are saved to `data/` and indexed right away (re-uploading a file replaces its old chunks), files can be removed with the × on their chip, and each answer lists its source file and page.
+
 ---
 
 ## Example Session
@@ -225,7 +238,7 @@ uv run main.py
 - [ ] Conversation history / follow-up question rewriting
 - [ ] Relevance score threshold and MMR retrieval
 - [ ] Reranking step (cross-encoder) for better top-k quality
-- [ ] Web UI (Streamlit or Gradio)
+- [x] Web UI (FastAPI + plain HTML, see `app.py`)
 - [ ] Support for `.txt`, `.docx`, and `.md` sources
 - [ ] Evaluation set to measure retrieval and answer quality
 

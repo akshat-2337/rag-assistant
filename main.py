@@ -75,12 +75,13 @@ Give a clear and accurate explanation.
 
 
 # 5. Retrieve documents and generate answers
-def query_rag(query_text, db):
+def answer_question(query_text, db):
+    """Return {"answer": str, "sources": [{"file", "page"}]}."""
 
     results = db.similarity_search(query_text, k=3)
 
     if not results:
-        return "Unable to find relevant information."
+        return {"answer": "Unable to find relevant information.", "sources": []}
 
     context_text = "\n\n---\n\n".join(
         [doc.page_content for doc in results]
@@ -97,16 +98,28 @@ def query_rag(query_text, db):
 
     response = model.invoke(prompt)
 
+    sources = [
+        {
+            "file": os.path.basename(doc.metadata.get("source", "Unknown")),
+            "page": doc.metadata.get("page", 0) + 1,
+        }
+        for doc in results
+    ]
+
+    return {"answer": response.content, "sources": sources}
+
+
+def query_rag(query_text, db):
+
+    result = answer_question(query_text, db)
+
     # Display retrieved sources
     print("\nSources:")
 
-    for doc in results:
-        source = doc.metadata.get("source", "Unknown")
-        page = doc.metadata.get("page", 0) + 1
+    for src in result["sources"]:
+        print(f"{src['file']} | Page {src['page']}")
 
-        print(f"{source} | Page {page}")
-
-    return response.content
+    return result["answer"]
 
 
 # 6. Main function
